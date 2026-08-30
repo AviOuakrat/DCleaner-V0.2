@@ -1,16 +1,28 @@
+"""------------------------- EXCEPTIONS METIER --------------------------
+
+Exceptions métier de DCleaner.
+
+Remplace les `exit()`/`print()` de l'ancien code console (`input.py`,`process.py` à la racine) : chaque cas d'erreur devient une exception dédiée,
+avec un message et une suggestion de correction en langage clair, que la GUI peut afficher sans jamais montrer de trace Python brute à l'utilisateur.
+"""
+
+
 class DCleanerError(Exception):
     """Classe de base pour toutes les erreurs métier de DCleaner.
 
-    Porte deux attributs distincts pour que le CLI et la GUI puissent
+    Porte deux attributs distincts pour que la GUI puisse
     toujours afficher une erreur en langage clair, sans trace Python brute :
     - message : ce qui s'est passé
     - suggestion : l'action concrète à faire pour corriger
     """
 
     def __init__(self, message: str, suggestion: str):
-        # message et suggestion sont fournis par la sous-classe concrète (ex. FileNotFoundErrorCustom) :
+        """
+        message : ce qui s'est passé, fourni par la sous-classe concrète (ex. FileNotFoundErrorCustom).
+        suggestion : l'action concrète à faire pour corriger, fournie par la sous-classe concrète.
+        """
         # cette classe de base ne fait qu'imposer que tout DCleanerError les porte tous les deux.
-        self.message = message  # stocké comme attribut pour être lu directement par le CLI/GUI (ex. err.message)
+        self.message = message  # stocké comme attribut pour être lu directement par la GUI (ex. err.message)
         self.suggestion = suggestion  # idem, pour l'action corrective, affichée séparément (ex. en gras dans la GUI)
         # super().__init__() appelle le constructeur de la classe parente Exception (built-in Python).
         # Cet appel construit l'attribut standard `args` de l'exception (utilisé par exemple si un code
@@ -25,16 +37,18 @@ class FileNotFoundErrorCustom(DCleanerError):
     # A lever quand le chemin saisi/sélectionné par l'utilisateur n'existe pas sur le
     # système de fichiers (déconnexion VM/lecteur réseau, faute de frappe, etc.).
     def __init__(self, path: str):
-        # path correspond au chemin de fichier que l'utilisateur a renseigné via l'interface
-        # (saisie console côté CLI, ou QFileDialog/glisser-déposer côté GUI) et qui s'est révélé introuvable.
+        """
+        path : chemin de fichier renseigné par l'utilisateur via l'interface
+        (QFileDialog/glisser-déposer côté GUI) et qui s'est révélé introuvable.
+        """
         # super().__init__(message=..., suggestion=...) appelle le constructeur de DCleanerError ci-dessus :
         # celui-ci va lui-même stocker message/suggestion sur self et appeler Exception.__init__ derrière.
         # C'est ici que le texte affiché à l'utilisateur est composé, avec `path` inséré via f-string.
         super().__init__(
             message=f"Le chemin indiqué est introuvable : '{path}'.",
-            suggestion="Vérifiez que le fichier existe, que vous êtes bien connecté à la VM/au lecteur réseau, et que le chemin ne contient pas de caractères spéciaux.",
+            suggestion="Vérifiez que le fichier existe, que vous êtes bien connecté sur la VM DataPrep, et que le chemin ne contient pas de caractères spéciaux.",
         )
-        self.path = path  # conservé tel quel (en plus de message/suggestion) pour que l'appelant (CLI/GUI)
+        self.path = path  # conservé tel quel (en plus de message/suggestion) pour que la GUI
         # puisse le réutiliser programmatiquement (ex. pré-remplir à nouveau le champ de saisie du chemin)
 
 
@@ -43,8 +57,10 @@ class UnsupportedEncodingError(DCleanerError):
     # du fichier échoue à la fois en UTF-8 et en ISO-8859-1 (les deux seuls essayés
     # aujourd'hui par Inputs.open()) : l'encodage réel n'est pas reconnu par ces deux essais.
     def __init__(self, path: str):
-        # path est le chemin du fichier que file_service a tenté d'ouvrir (open(path, encoding=...))
-        # avant que les deux tentatives d'encodage échouent avec UnicodeDecodeError.
+        """
+        path : chemin du fichier que file_service a tenté d'ouvrir (open(path, encoding=...))
+        avant que les deux tentatives d'encodage échouent avec UnicodeDecodeError.
+        """
         # super().__init__(...) délègue à DCleanerError.__init__ : celui-ci fixe self.message/self.suggestion
         # puis appelle Exception.__init__ pour que l'objet reste un objet exception Python standard
         # (utilisable avec `raise`, `except UnsupportedEncodingError`, `except DCleanerError`, etc.).
@@ -59,8 +75,10 @@ class FilePermissionError(DCleanerError):
     # Remplace le except PermissionError + exit() de input.py:161-165, levé par le open()
     # natif Python quand l'OS refuse l'écriture (verrou système, ex. fichier ouvert dans Excel).
     def __init__(self, path: str):
-        # path est le chemin du fichier de sortie (le fichier corrigé) que file_service.write()
-        # tentait de créer/écraser au moment où l'OS a levé un PermissionError natif.
+        """
+        path : chemin du fichier de sortie (le fichier corrigé) que file_service.write()
+        tentait de créer/écraser au moment où l'OS a levé un PermissionError natif.
+        """
         # super().__init__(...) transmet message/suggestion à DCleanerError.__init__, qui les stocke sur
         # self puis appelle Exception.__init__(f"{message} {suggestion}") pour construire l'exception standard.
         super().__init__(
@@ -75,10 +93,12 @@ class ColumnNotFoundError(DCleanerError):
     # (list.index() lève ValueError si l'élément est absent). A lever quand le nom de
     # colonne fourni pour la correction des séparateurs en trop n'existe pas dans le header.
     def __init__(self, column: str, available_columns: list):
-        # column est le nom de colonne saisi/choisi par l'utilisateur (ex. dans le QComboBox de la GUI,
-        # ou en réponse à la question console côté CLI) pour appliquer la correction des séparateurs en trop.
-        # available_columns est la liste réelle des colonnes du fichier (obtenue via header.split(separator)),
-        # utilisée ici uniquement pour composer un message d'erreur actionnable, sans deviner la bonne colonne.
+        """
+        column : nom de colonne saisi/choisi par l'utilisateur (ex. dans le QComboBox de la GUI)
+        pour appliquer la correction des séparateurs en trop.
+        available_columns : liste réelle des colonnes du fichier (obtenue via header.split(separator)),
+        utilisée ici uniquement pour composer un message d'erreur actionnable, sans deviner la bonne colonne.
+        """
         # super().__init__(...) construit message/suggestion via f-string en insérant `column` et
         # `available_columns`, puis délègue à DCleanerError.__init__ (stockage + appel à Exception.__init__).
         super().__init__(
@@ -94,8 +114,10 @@ class EmptyFileError(DCleanerError):
     # (résultat de readlines()) est vide ou ne contient qu'une ligne d'entête sans données,
     # avant même de tenter la détection du séparateur.
     def __init__(self, path: str):
-        # path est le chemin du fichier que l'utilisateur a sélectionné et qui s'est révélé vide
-        # après lecture (readlines() renvoie une liste vide ou réduite au header).
+        """
+        path : chemin du fichier que l'utilisateur a sélectionné et qui s'est révélé vide
+        après lecture (readlines() renvoie une liste vide ou réduite au header).
+        """
         # super().__init__(...) transmet message/suggestion à DCleanerError.__init__, qui exécute
         # self.message = message ; self.suggestion = suggestion ; super().__init__(f"{message} {suggestion}")
         # (cette dernière ligne remonte jusqu'à Exception.__init__, la classe native de Python).
@@ -111,9 +133,11 @@ class HeaderMismatchError(DCleanerError):
     # A lever quand concatenate_group() compare le header (nombre/noms de colonnes) d'un
     # fichier du groupe à celui du premier fichier et détecte une divergence.
     def __init__(self, group: str, file: str, column: str):
-        # group est le nom du groupe de fichiers créé par l'utilisateur dans la GUI (ex. "BKPF").
-        # file est le chemin du fichier du groupe dont l'entête diverge de celui du premier fichier du groupe.
-        # column est le nom de la colonne précise sur laquelle porte la divergence détectée par la comparaison.
+        """
+        group : nom du groupe de fichiers créé par l'utilisateur dans la GUI (ex. "BKPF").
+        file : chemin du fichier du groupe dont l'entête diverge de celui du premier fichier du groupe.
+        column : nom de la colonne précise sur laquelle porte la divergence détectée par la comparaison.
+        """
         # super().__init__(...) compose message/suggestion en insérant ces trois valeurs via f-string,
         # puis délègue à DCleanerError.__init__ qui les stocke sur self et appelle Exception.__init__.
         super().__init__(

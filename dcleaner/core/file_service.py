@@ -1,0 +1,111 @@
+"""----------------- ACCES FICHIER (LECTURE / ECRITURE) -----------------
+
+Accès disque du fichier de paramétrage : validation du chemin, lecture en mémoire (avec détection automatique d'encodage) et écriture du résultat.
+
+Remplace `input.py` (classe `Inputs`) : aucune interaction console, tout échec devient une exception métier (`core/exceptions.py`) plutôt qu'un
+`exit()`. Utile en tant que point d'entrée unique pour l'accès fichier, que ce soit depuis le pipeline mono-fichier ou depuis l futur 
+implémentation du  multi-fichiers.
+"""
+
+import os
+from pathlib import Path
+
+from decorator import timer
+
+from dcleaner.core.encoding import detect_encoding_candidates
+from dcleaner.core.exceptions import (
+    EmptyFileError,
+    FileNotFoundErrorCustom,
+    FilePermissionError,
+    UnsupportedEncodingError,
+)
+
+
+class FileService:
+    """Encapsule les accès disque au fichier de paramétrage : validation du
+    chemin, lecture en mémoire et écriture du fichier corrigé.
+
+    Remplace `input.py` (classe `Inputs`), mais sans les méthodes interactives
+    (`input()`/`exit()`) : toute erreur devient une exception métier
+    (`core/exceptions.py`) que la GUI affiche comme elle veut.
+    """
+
+    def __init__(self, file_path) -> None:
+        """
+        file_path : chemin fourni par l'appelant (déjà saisi/sélectionné côté
+        GUI, ex. via QFileDialog) ; peut être un str ou un Path.
+        """
+        # Validé dès la construction (au lieu de la boucle input.py:19-31) :
+        # si le chemin n'existe pas, on lève immédiatement plutôt que de reboucler sur une saisie.
+        self.file_path = self._validate_file_path(file_path)
+
+    @staticmethod
+    def _validate_file_path(file_path) -> Path:
+        """
+        file_path : chemin à vérifier, converti en Path avant le contrôle d'existence.
+        """
+        # Remplace input.py:22-31 (os.path.exists + boucle input()/exit() si invalide) :
+        # ici on lève FileNotFoundErrorCustom au lieu d'imprimer des conseils et de exit().
+        file_path = Path(file_path)
+        if not os.path.exists(file_path):
+            raise FileNotFoundErrorCustom(str(file_path))
+        return file_path
+
+    def path_file_result(self) -> Path:
+        # Construit le nom du fichier résultat en ajoutant '_corrected' avant l'extension
+        self.file_name_result = self.file_path.stem + "_corrected" + self.file_path.suffix
+        # Retourne le chemin complet du fichier résultat (même dossier que le fichier source)
+        return self.file_path.parent / self.file_name_result
+
+    @timer("l'ouverture du fichier en stockage temporel")
+    def open(self, separator, log) -> list:
+        """
+        separator : séparateur déjà détecté/choisi (ex. ';'), utilisé uniquement
+        pour compter les colonnes dans les messages de log ci-dessous.
+        log : instance de LogOutput sur laquelle écrire les entrées "synth"/"detail".
+        """
+        file_list = self._read_lines()
+
+        # Nouveau contrôle (absent d'input.py) : un fichier lu avec succès mais
+        # sans aucune ligne doit être signalé avant de tenter la détection du séparateur.
+        if not file_list:
+            raise EmptyFileError(str(self.file_path))
+
+        # Mise à jour du log synthétique et log détaillé
+        log.add("synth", f"Taille du fichier source : {os.path.getsize(self.file_path)/1000} KB\n")
+        log.add("synth", f"Le fichier source contient {file_list[0].count(separator)+1} colonnes et {len(file_list)} lignes avant traitement.\n")
+        # Pour le fichier log_detail, on ajoute la première ligne pour le header du fichier à traité
+        log.add("detail", f"0##Entête du fichier#{file_list[0]}")
+        return file_list
+
+    def _read_lines(self) -> list:
+        # Remplace le fallback UTF-8 puis ISO-8859-1 codé en dur par la détection
+        # via chardet (dcleaner.core.encoding, cf. README.md), partagée avec
+        # Process._read_lines() pour que les deux lisent un même fichier avec
+        # le même encodage.
+        for encoding in detect_encoding_candidates(self.file_path):
+            try:
+                with open(self.file_path, "r", encoding=encoding) as file_input:
+                    return file_input.readlines()
+            except (UnicodeDecodeError, LookupError):
+                continue
+
+        raise UnsupportedEncodingError(str(self.file_path))
+
+    @timer("l'écriture du fichier corrigé")
+    def write(self, file_list, file_path_result, separator, log):
+        """
+        file_list : lignes corrigées à écrire, dans le même format que celui
+        renvoyé par open() (list[str], une entrée par ligne).
+        file_path_result : chemin de destination (calculé via path_file_result()).
+        separator : séparateur courant, utilisé ici seulement pour le comptage de colonnes du log.
+        log : instance de LogOutput sur laquelle écrire l'entrée "synth" finale.
+        """
+        log.add("synth", f"Le fichier corrigé contient {file_list[0].count(separator)+1} colonnes et {len(file_list)} lignes après traitement.\n")
+        try:
+            with open(file_path_result, "w", encoding="utf8") as file:
+                file.writelines(file_list)
+        except PermissionError:
+            # Remplace input.py:161-165 (print + input() + exit() si le fichier est verrouillé,
+            # ex. ouvert dans Excel) : on lève FilePermissionError avec le chemin concerné.
+            raise FilePermissionError(str(file_path_result))
