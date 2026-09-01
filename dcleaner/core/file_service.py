@@ -7,8 +7,9 @@ d'entrée unique pour l'accès fichier, que ce soit depuis le pipeline mono-fich
 
 Position dans le projet : premier maillon de la chaîne que la GUI appelle pour un fichier sélectionné par l'utilisateur (équivalent du rôle
 de `Inputs` dans `app.py`) — `FileService.open()` fournit le `file_list` que `Process` consomme ensuite, et `FileService.write()` est appelé en dernier,
-une fois les corrections appliquées, pour écrire le fichier résultat. Le callback optionnel `on_progress` (`core/decorator.py`) est le point d'entrée
-que le futur worker GUI (Phase 2) utilisera pour alimenter sa barre de progression.
+une fois les corrections appliquées, pour écrire le fichier résultat, à l'emplacement calculé par `path_file_result(destination_folder)` (dossier de
+destination choisi par l'utilisateur, un seul choix pour tout le run — sinon replié sur le dossier du fichier source). Le callback optionnel
+`on_progress` (`core/decorator.py`) est le point d'entrée que le futur worker GUI (Phase 2) utilisera pour alimenter sa barre de progression.
 """
 
 import os
@@ -58,9 +59,18 @@ class FileService:
             raise FileNotFoundErrorCustom(str(file_path))
         return file_path
 
-    def path_file_result(self) -> Path:
+    def path_file_result(self, destination_folder=None) -> Path:
+        """
+        destination_folder : dossier choisi par l'utilisateur pour les fichiers résultats
+        (str ou Path, optionnel). Si fourni, créé s'il n'existe pas encore ; sinon le fichier
+        corrigé reste à côté du fichier source (comportement historique).
+        """
         # Construit le nom du fichier résultat en ajoutant '_corrected' avant l'extension
         self.file_name_result = self.file_path.stem + "_corrected" + self.file_path.suffix
+        if destination_folder is not None:
+            destination_folder = Path(destination_folder)
+            destination_folder.mkdir(parents=True, exist_ok=True)
+            return destination_folder / self.file_name_result
         # Retourne le chemin complet du fichier résultat (même dossier que le fichier source)
         return self.file_path.parent / self.file_name_result
 

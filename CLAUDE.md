@@ -6,9 +6,9 @@ Ce fichier donne des indications à Claude Code (claude.ai/code) pour travailler
 
 DCleaner nettoie des fichiers plats (CSV/texte) pour des Data Analysts : détecte/corrige les sauts de ligne intempestifs et les séparateurs en trop dans une colonne, et écrit un log de synthèse + un log détaillé à côté du fichier corrigé. Il existe aujourd'hui comme un **script console interactif fonctionnel** (fichiers à la racine) et est **en cours de migration** vers une **application desktop GUI uniquement** (PySide6) — aucun CLI ne sera conservé. La migration est planifiée et suivie dans `Documentation/`, pas dans ce fichier ; lire ces documents avant de faire des changements d'architecture.
 
-## Méthode de travail : plan puis question avant de coder
+## Méthode de travail : plan puis questions avant de coder
 
-Avant chaque tâche qui modifie du code, proposer un plan d'action clair (fichiers/fonctions concernés, nature des changements, ordre des étapes) permettant de valider l'approche dans son ensemble, puis poser **une seule question** ciblée pour s'assurer d'être aligné sur le code à produire. Attendre la réponse ou la validation explicite du plan avant de modifier le moindre fichier.
+Avant chaque tâche qui modifie du code — **y compris une simple correction de bug**, même quand la correction paraît évidente — proposer un plan d'action clair (fichiers/fonctions concernés, nature des changements, ordre des étapes) permettant de valider l'approche dans son ensemble. Annoncer ensuite le **nombre de questions** qui vont suivre, puis poser **autant de questions ciblées que nécessaire** à la bonne compréhension du besoin (pas de limite à une seule). Attendre la réponse ou la validation explicite du plan avant de modifier le moindre fichier.
 
 ## Commandes
 
@@ -18,6 +18,7 @@ Il n'y a pas encore de build, de linter, ni de suite de tests (les deux sont pr�
 - Installer la seule vraie dépendance du nouveau package : `python -m pip install chardet`
 - Vérifier la compilation du nouveau package après modification (pas de suite de tests à lancer à la place) : `python -m py_compile dcleaner/core/*.py`
 - Pattern de test manuel rapide utilisé tout au long de cette migration (pas de dossier `tests/` pour l'instant) : écrire un script jetable qui importe la classe, lui fournit un faux objet `log` en mémoire (n'importe quoi avec `.add_synth(text)`/`.add_detail(entry)`, seule interface utilisée désormais dans `dcleaner/core/`) et un petit fichier temporaire, puis supprimer le script. Plusieurs échanges précédents de ce dépôt ont fait exactement ça — suivre ce pattern plutôt que d'inventer une configuration de framework de test.
+- Test manuel du pipeline complet : `python test_manual_pipeline.py` (racine du dépôt). Se base toujours sur les fichiers présents dans `fichier test/` (hors son sous-dossier `Resultat/`) comme fichiers source — le script les liste et les propose par numéro (un chemin complet reste possible pour un fichier situé ailleurs). Écrit les résultats de chaque run dans un sous-dossier horodaté `fichier test/Resultat/AAAA-MM-JJ_HHMMSS/` (fichier corrigé à sa racine, les 2 logs dans un sous-dossier `LOG/`), jamais écrasé d'un run à l'autre — permet de comparer plusieurs runs successifs.
 
 ## Architecture : deux bases de code qui coexistent pendant la migration
 

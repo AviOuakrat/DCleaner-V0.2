@@ -101,12 +101,14 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 |---|---|---|---|
 | `__init__` | `file_path` | Valide immédiatement le chemin via `_validate_file_path` (lève `FileNotFoundErrorCustom` à la construction, pas de vérification différée). | `input.py:19-31` (boucle `input()`/`exit()`) |
 | `_validate_file_path` (static) | `file_path` | Convertit en `Path`, vérifie `os.path.exists`. | `input.py:22-31` |
-| `path_file_result` | — | Calcule `<stem>_corrected<suffix>` dans le même dossier. | `input.py:34-38` (inchangé) |
+| `path_file_result` | `destination_folder=None` | Calcule `<stem>_corrected<suffix>`. Si `destination_folder` est fourni, l'y place (créé si besoin) ; sinon même dossier que le fichier source (comportement historique). | `input.py:34-38`, étendu avec `destination_folder` |
 | `open` | `separator`, `log` | Lit tout le fichier via `_read_lines()`, lève `EmptyFileError` si vide, journalise taille/colonnes/lignes en `log.add_synth(...)` et l'entête en `log.add_detail(LogEntry(line_no=0, error_type="", ...))`. | `input.py:121-152` |
 | `_read_lines` (privée) | — | Essaie chaque encodage renvoyé par `encoding.detect_encoding_candidates()` dans l'ordre ; lève `UnsupportedEncodingError` si tous échouent. | remplace le fallback UTF-8/ISO-8859-1 en dur |
 | `write` | `file_list`, `file_path_result`, `separator`, `log` | Écrit le résultat en UTF-8 ; lève `FilePermissionError` sur `PermissionError`. | `input.py:154-166` |
 
 **Note** : `get_path()` existait dans une version précédente mais a été retirée — vérifié inutilisée nulle part (ni dans l'ancien `app.py`, ni dans le nouveau code), `process.py` reçoit `file_path` directement en paramètre plutôt que de le redemander à `FileService`.
+
+**Testé manuellement** : pipeline complet (`test_manual_pipeline.py`, racine du dépôt) avec un `destination_folder` distinct du dossier source, non encore existant sur le disque — `path_file_result()` le crée et y écrit le fichier corrigé ; sans `destination_folder`, comportement historique inchangé (fichier corrigé à côté de la source).
 
 ---
 
@@ -123,7 +125,7 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 | `show_first_line` | `num_line` | Renvoie une `list[str]` des `num_line + 1` premières lignes via `_read_lines()`. | `show_first_line()`/`show_first_line_old()` (`process.py:107-148`), qui affichaient via `pprint()` |
 | `_read_lines` (privée) | `count` | Même logique que `FileService._read_lines()` (essaie les candidats de `encoding.py`), mais ne lit que `count` lignes — pas tout le fichier. | fallback UTF-8/ISO-8859-1 en dur |
 | `correct_end_lines` | `file_list`, `separator` | Recolle les lignes coupées par un saut de ligne intempestif (comparaison du nombre de séparateurs à celui du header). Logique inchangée, `print()` de debug retirés. Journalise chaque ligne recomposée en `log.add_detail(LogEntry(error_type="saut de ligne", ...))` et le compteur en `log.add_synth(...)`. | `process.py:154-220` |
-| `correct_extra_separator` | `file_list`, `separator`, `col_txt` | Recolle les séparateurs en trop dans la colonne `col_txt`. `header_list.index(col_txt)` est maintenant protégé par `try/except ValueError` → `ColumnNotFoundError`. Journalise chaque ligne concernée en `log.add_detail(LogEntry(error_type="separateur en trop", ...))` et le compteur en `log.add_synth(...)`. | `process.py:224-257` (le `ValueError` non géré de `process.py:233`) |
+| `correct_extra_separator` | `file_list`, `separator`, `col_txt` | Recolle les séparateurs en trop dans la colonne `col_txt`. `header_list.index(col_txt)` est maintenant protégé par `try/except ValueError` → `ColumnNotFoundError`. Le header (`file_list[0]`) est `rstrip("\n")` avant le `split(separator)` (corrigé — la dernière colonne était sinon nommée `"<col>\n"` en interne, ce qui empêchait `col_txt` de jamais matcher pour la dernière colonne du fichier). Journalise chaque ligne concernée en `log.add_detail(LogEntry(error_type="separateur en trop", ...))` et le compteur en `log.add_synth(...)`. | `process.py:224-257` (le `ValueError` non géré de `process.py:233`) |
 | `correct_special_characters` | `file_list`, `separator` | Remplace/supprime les caractères de `SPECIAL_CHARACTERS_MAP` (guillemets typographiques, tirets longs, points de suspension, espaces insécables, BOM, séparateurs Unicode, caractères de contrôle) via `str.translate`. Garde-fou : `separator` est exclu de la table pour ce run avant application, pour ne jamais l'altérer. Journalise chaque ligne modifiée en `log.add_detail(LogEntry(...))` et le compteur en `log.add_synth(...)`. | nouveau (n'existait pas dans `process.py` à la racine) ; voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractères spéciaux" |
 | `correct_eof_character` | `file_list` | Retire les caractères de `EOF_CHARACTERS` (`\x1A` Ctrl+Z, `\x04` EOT) trouvés en milieu de fichier, mais laisse intacte une occurrence exactement en toute dernière position du fichier (fin légitime) — y compris si un autre caractère EOF apparaît par ailleurs plus tôt sur cette même dernière ligne. Repère la position via l'index de la dernière ligne de `file_list` (implémentation dédiée, pas une entrée de `SPECIAL_CHARACTERS_MAP` qui n'a pas de notion de position globale). Journalise en `log.add_detail(LogEntry(...))`/`log.add_synth(...)`. | nouveau (n'existait pas dans `process.py` à la racine) ; voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractère de fin de fichier" |
 
@@ -133,6 +135,7 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 - `correct_special_characters` : substitution des guillemets/tirets/espace insécable/BOM/caractères de contrôle, garde-fou vérifié en passant un séparateur qui correspond à une clé de la table (reste intact), compteur et `LogEntry` corrects.
 - `correct_eof_character` : `\x1A`/`\x04` retirés en milieu de fichier, marqueur légitime conservé en toute fin (avec et sans `\n` final), cas limite d'un marqueur légitime en fin de fichier cumulé à un marqueur parasite plus tôt sur la même dernière ligne, fichier sans aucun caractère EOF (aucune correction, aucune entrée de log).
 - Bascule de l'interface de log : pipeline complet (`detect_separator` → `file_service.open` → `correct_end_lines` → `correct_extra_separator` → `file_service.write`) exécuté avec un faux `log` n'exposant **que** `add_synth`/`add_detail` (pas de `.add()`), pour prouver qu'aucun appel à l'ancienne interface ne subsiste.
+- `correct_extra_separator` avec `col_txt` = dernière colonne du header (`sample_bseg.csv`, colonne `SGTXT`) : reproduit `ColumnNotFoundError` avant le correctif du `rstrip("\n")` ci-dessus, confirmé résolu après (séparateur en trop recollé correctement dans `SGTXT`).
 
 ---
 
@@ -146,13 +149,13 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 
 | Méthode | Paramètres | Rôle technique | Remplace / origine |
 |---|---|---|---|
-| `__init__` | `file_path`, `on_message=None` | Calcule les noms/chemins des 2 fichiers de log ; stocke le callback optionnel. | `LogOutput.py:12-21` (inchangé pour le nommage) |
+| `__init__` | `file_path`, `destination_folder=None`, `on_message=None` | Calcule les noms des 2 fichiers de log. Si `destination_folder` est fourni, les place dans un sous-dossier `LOG/` à sa racine (créé si besoin) ; sinon même dossier que le fichier source (comportement historique). Stocke le callback optionnel. | `LogOutput.py:12-21`, étendu avec `destination_folder`/sous-dossier `LOG/` |
 | `open` | — | Ouvre les 2 fichiers (encodage `utf16`), écrit l'en-tête synth + l'en-tête CSV du détail (`DETAIL_HEADER`) ; lève `FilePermissionError` si l'un des 2 fichiers est déjà ouvert ailleurs. | `LogOutput.py:23-46`, dont le `print()+input()+exit()` sur `PermissionError` |
 | `add_synth` | `text` | Écrit `text` tel quel dans le log synthèse, déclenche `on_message("synth", text)`. | remplace `add(fichier_log="synth", row)` |
 | `add_detail` | `entry: LogEntry` | Sérialise `entry` via `csv.writer` (délimiteur `#`, échappement automatique si `#` apparaît dans une donnée), déclenche `on_message("detail", entry)`. | remplace `add(fichier_log="detail", row)` construit à la main — `LogOutput.py:48-52` |
 | `close` | — | Ferme les 2 fichiers. | `LogOutput.py:55-57` (inchangé) |
 
-**Testé manuellement** : ouverture/écriture synth+detail, échappement CSV d'un champ contenant `#`, relecture round-trip via `csv.reader`, déclenchement du callback — tout fonctionne.
+**Testé manuellement** : ouverture/écriture synth+detail, échappement CSV d'un champ contenant `#`, relecture round-trip via `csv.reader`, déclenchement du callback — tout fonctionne. Avec `destination_folder` fourni (`test_manual_pipeline.py`) : sous-dossier `LOG/` créé à sa racine (n'existait pas encore sur le disque) et les 2 logs y atterrissent bien, à côté (pas à l'intérieur) du fichier corrigé écrit par `FileService.path_file_result()` au même endroit.
 
 ---
 

@@ -188,7 +188,11 @@ class Process:
         header = file_list[0]
         num_separator = header.count(separator)
 
-        header_list = header.split(separator)
+        # rstrip("\n") avant le split : file_list[0] porte encore son saut de ligne final à ce
+        # stade (seule la toute dernière ligne du fichier ne se termine pas par "\n"), sinon la
+        # dernière colonne de l'entête se retrouverait nommée "<col>\n" et ne matcherait jamais
+        # le nom de colonne fourni par l'appelant.
+        header_list = header.rstrip("\n").split(separator)
         try:
             index_col_txt = header_list.index(col_txt)
         except ValueError:

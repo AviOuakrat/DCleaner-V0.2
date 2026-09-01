@@ -7,15 +7,17 @@ Adapté de `LogOutput.py` (racine) : mêmes deux fichiers et même cycle de vie 
 `csv.writer` (échappement automatique) au lieu de chaînes `#`-jointes à la main, et une erreur d'ouverture devient `FilePermissionError` plutôt qu'un
 `exit()`. Un callback optionnel permet à la GUI d'afficher chaque entrée en direct pendant le traitement.
 
-Position dans le projet : instancié en parallèle de `FileService`/`Process` par la GUI — `open()` est appelé avant tout traitement, `add_synth()`/
-`add_detail()` reçoivent les entrées produites au fil de l'eau par `FileService` et `Process` (via `self.log`), et `close()` est appelé en tout
-dernier, une fois le fichier corrigé écrit par `FileService.write()`.
+Position dans le projet : instancié en parallèle de `FileService`/`Process` par la GUI, avec le même `destination_folder` que celui passé à
+`FileService.path_file_result()` — `open()` est appelé avant tout traitement, `add_synth()`/`add_detail()` reçoivent les entrées produites au fil
+de l'eau par `FileService` et `Process` (via `self.log`), et `close()` est appelé en tout dernier, une fois le fichier corrigé écrit par
+`FileService.write()`.
 """
 
 import csv
 import os
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from dcleaner.core.exceptions import FilePermissionError
 
@@ -45,10 +47,14 @@ class LogOutput:
     DETAIL_DELIMITER = "#"
     DETAIL_HEADER = ("Numero_ligne", "Type_Erreur", "Description", "Ligne_Originale")
 
-    def __init__(self, file_path, on_message=None) -> None:
+    def __init__(self, file_path, destination_folder=None, on_message=None) -> None:
         """
-        file_path : chemin du fichier source, utilisé pour nommer et localiser
-        les 2 fichiers de log (même dossier, même nom de base).
+        file_path : chemin du fichier source, utilisé pour nommer les 2 fichiers de log
+        (même nom de base).
+        destination_folder : dossier de destination choisi par l'utilisateur (str ou Path,
+        optionnel, même valeur que celle passée à `FileService.path_file_result()`). Si fourni,
+        les logs sont écrits dans un sous-dossier `LOG/` créé à sa racine ; sinon ils restent
+        à côté du fichier source (comportement historique).
         on_message : callback optionnel `on_message(fichier_log, payload)` déclenché
         à chaque écriture (fichier_log = "synth" ou "detail" ; payload = str pour
         "synth", LogEntry pour "detail") — point d'entrée pour l'affichage en direct
@@ -59,10 +65,16 @@ class LogOutput:
         self.file_path = file_path
         self.on_message = on_message
 
+        if destination_folder is not None:
+            log_folder = Path(destination_folder) / "LOG"
+            log_folder.mkdir(parents=True, exist_ok=True)
+        else:
+            log_folder = file_path.parent
+
         self.file_synth_log_name = file_path.stem + "_Log_Synthèse.txt"
         self.file_detail_log_name = file_path.stem + "_Log_Detail.csv"
-        self.file_path_synth_log = file_path.parent / self.file_synth_log_name
-        self.file_path_detail_log = file_path.parent / self.file_detail_log_name
+        self.file_path_synth_log = log_folder / self.file_synth_log_name
+        self.file_path_detail_log = log_folder / self.file_detail_log_name
 
     def open(self) -> None:
         # Remplace LogOutput.py:24-36 (print + input() + exit() si l'un des 2 fichiers de
