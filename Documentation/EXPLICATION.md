@@ -12,14 +12,16 @@ dcleaner/
     exceptions.py      [x] fait
     encoding.py         [x] fait (nouveau, pas dans le plan initial — extrait de file_service.py)
     file_service.py      [x] fait (remplace input.py)
-    process.py             [x] fait pour detect_separator/show_first_line/correct_end_lines/correct_extra_separator
-                              [ ] correct_special_characters, correct_eof_character restent à écrire
+    process.py             [x] fait — les 6 méthodes prévues sont écrites (detect_separator, show_first_line,
+                                  correct_end_lines, correct_extra_separator, correct_special_characters, correct_eof_character)
     log_output.py            [x] fait (remplace LogOutput.py)
-    decorator.py               [ ] à faire (reprend decorator.py)
+    decorator.py               [x] fait (reprend decorator.py, ajoute le callback on_progress)
   gui/                          [ ] à faire — Phase 2 (aucun CLI : abandonné en cours de route)
 ```
 
-**Incohérence connue, pas encore résorbée** : `process.py`/`file_service.py` appellent toujours l'ancienne interface `self.log.add("synth"/"detail", f"...")`, alors que `log_output.py` expose désormais `add_synth(text)`/`add_detail(LogEntry(...))`. Tâche ouverte dans `TACHES_MIGRATION_GUI.md`, voir aussi `CLAUDE.md`.
+**Phase 1 (`core/`) terminée** : les 6 modules prévus sont tous écrits ; `dcleaner/core/` n'a plus aucune dépendance vers les fichiers racine (dernier import croisé fermé : `file_service.py`/`process.py` importaient encore `decorator.py` à la racine, ils importent désormais `dcleaner/core/decorator.py`).
+
+**Incohérence résorbée** : `file_service.py` et `process.py` (`detect_separator`, `correct_end_lines`, `correct_extra_separator`) appelaient l'ancienne interface `self.log.add("synth"/"detail", f"...")` ; ils utilisent désormais tous `add_synth(text)`/`add_detail(LogEntry(...))`, comme `correct_special_characters()`/`correct_eof_character()`. `log_output.py` n'a donc plus qu'une seule interface appelante dans tout `dcleaner/core/`.
 
 ---
 
@@ -100,7 +102,7 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 | `__init__` | `file_path` | Valide immédiatement le chemin via `_validate_file_path` (lève `FileNotFoundErrorCustom` à la construction, pas de vérification différée). | `input.py:19-31` (boucle `input()`/`exit()`) |
 | `_validate_file_path` (static) | `file_path` | Convertit en `Path`, vérifie `os.path.exists`. | `input.py:22-31` |
 | `path_file_result` | — | Calcule `<stem>_corrected<suffix>` dans le même dossier. | `input.py:34-38` (inchangé) |
-| `open` | `separator`, `log` | Lit tout le fichier via `_read_lines()`, lève `EmptyFileError` si vide, journalise taille/colonnes/lignes (`log.add(...)`, ancienne interface — voir incohérence connue). | `input.py:121-152` |
+| `open` | `separator`, `log` | Lit tout le fichier via `_read_lines()`, lève `EmptyFileError` si vide, journalise taille/colonnes/lignes en `log.add_synth(...)` et l'entête en `log.add_detail(LogEntry(line_no=0, error_type="", ...))`. | `input.py:121-152` |
 | `_read_lines` (privée) | — | Essaie chaque encodage renvoyé par `encoding.detect_encoding_candidates()` dans l'ordre ; lève `UnsupportedEncodingError` si tous échouent. | remplace le fallback UTF-8/ISO-8859-1 en dur |
 | `write` | `file_list`, `file_path_result`, `separator`, `log` | Écrit le résultat en UTF-8 ; lève `FilePermissionError` sur `PermissionError`. | `input.py:154-166` |
 
@@ -108,24 +110,29 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 
 ---
 
-### `dcleaner/core/process.py` — fait pour 4 des 6 fonctions prévues
+### `dcleaner/core/process.py` — fait, les 6 fonctions prévues sont écrites
 
 **Remplace** : `process.py` (classe `process`, minuscule), renommée `Process`. Logique de détection/correction conservée, toute interaction console retirée.
 
-**Rôle** : détection du séparateur + 4 corrections indépendantes (2 implémentées, 2 restantes) appliquées à un `file_list` déjà chargé par `FileService.open()`.
+**Rôle** : détection du séparateur + 4 corrections indépendantes, toutes implémentées, appliquées à un `file_list` déjà chargé par `FileService.open()`.
 
 | Méthode | Paramètres | Rôle technique | Remplace / origine |
 |---|---|---|---|
 | `__init__` | `file_path`, `log` | Stocke le chemin (déjà validé par `FileService`) et le log. | — |
-| `detect_separator` | — | Compte `PRIORITY_SEPARATOR` (`"#|#"`) sur le header ; si absent, compte les `CANDIDATE_SEPARATORS` (`| , ; \t µ ù ~ # ¤`) et retient le plus fréquent. **Pure et automatique** : aucune confirmation utilisateur, contrairement à l'original. | `find_separator()` (`process.py:19-104`), dont la confirmation `input()` (`process.py:57-101`) est retirée |
+| `detect_separator` | — | Compte `PRIORITY_SEPARATOR` (`"#|#"`) sur le header ; si absent, compte les `CANDIDATE_SEPARATORS` (`| , ; \t µ ù ~ # ¤`) et retient le plus fréquent. **Pure et automatique** : aucune confirmation utilisateur, contrairement à l'original. Journalise le séparateur retenu en `log.add_synth(...)`. | `find_separator()` (`process.py:19-104`), dont la confirmation `input()` (`process.py:57-101`) est retirée |
 | `show_first_line` | `num_line` | Renvoie une `list[str]` des `num_line + 1` premières lignes via `_read_lines()`. | `show_first_line()`/`show_first_line_old()` (`process.py:107-148`), qui affichaient via `pprint()` |
 | `_read_lines` (privée) | `count` | Même logique que `FileService._read_lines()` (essaie les candidats de `encoding.py`), mais ne lit que `count` lignes — pas tout le fichier. | fallback UTF-8/ISO-8859-1 en dur |
-| `correct_end_lines` | `file_list`, `separator` | Recolle les lignes coupées par un saut de ligne intempestif (comparaison du nombre de séparateurs à celui du header). Logique inchangée, `print()` de debug retirés. | `process.py:154-220` |
-| `correct_extra_separator` | `file_list`, `separator`, `col_txt` | Recolle les séparateurs en trop dans la colonne `col_txt`. `header_list.index(col_txt)` est maintenant protégé par `try/except ValueError` → `ColumnNotFoundError`. | `process.py:224-257` (le `ValueError` non géré de `process.py:233`) |
-| `correct_special_characters` | *(prévue)* | Pas encore écrite. Doit appliquer `SPECIAL_CHARACTERS_MAP` (table à valider) avec garde-fou séparateur. | voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractères spéciaux" |
-| `correct_eof_character` | *(prévue)* | Pas encore écrite. Doit retirer `\x1A` (Ctrl+Z) sauf en toute fin de fichier légitime. | voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractère de fin de fichier" |
+| `correct_end_lines` | `file_list`, `separator` | Recolle les lignes coupées par un saut de ligne intempestif (comparaison du nombre de séparateurs à celui du header). Logique inchangée, `print()` de debug retirés. Journalise chaque ligne recomposée en `log.add_detail(LogEntry(error_type="saut de ligne", ...))` et le compteur en `log.add_synth(...)`. | `process.py:154-220` |
+| `correct_extra_separator` | `file_list`, `separator`, `col_txt` | Recolle les séparateurs en trop dans la colonne `col_txt`. `header_list.index(col_txt)` est maintenant protégé par `try/except ValueError` → `ColumnNotFoundError`. Journalise chaque ligne concernée en `log.add_detail(LogEntry(error_type="separateur en trop", ...))` et le compteur en `log.add_synth(...)`. | `process.py:224-257` (le `ValueError` non géré de `process.py:233`) |
+| `correct_special_characters` | `file_list`, `separator` | Remplace/supprime les caractères de `SPECIAL_CHARACTERS_MAP` (guillemets typographiques, tirets longs, points de suspension, espaces insécables, BOM, séparateurs Unicode, caractères de contrôle) via `str.translate`. Garde-fou : `separator` est exclu de la table pour ce run avant application, pour ne jamais l'altérer. Journalise chaque ligne modifiée en `log.add_detail(LogEntry(...))` et le compteur en `log.add_synth(...)`. | nouveau (n'existait pas dans `process.py` à la racine) ; voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractères spéciaux" |
+| `correct_eof_character` | `file_list` | Retire les caractères de `EOF_CHARACTERS` (`\x1A` Ctrl+Z, `\x04` EOT) trouvés en milieu de fichier, mais laisse intacte une occurrence exactement en toute dernière position du fichier (fin légitime) — y compris si un autre caractère EOF apparaît par ailleurs plus tôt sur cette même dernière ligne. Repère la position via l'index de la dernière ligne de `file_list` (implémentation dédiée, pas une entrée de `SPECIAL_CHARACTERS_MAP` qui n'a pas de notion de position globale). Journalise en `log.add_detail(LogEntry(...))`/`log.add_synth(...)`. | nouveau (n'existait pas dans `process.py` à la racine) ; voir `PLAN_MIGRATION_GUI.md` § "Nouvelle correction — Caractère de fin de fichier" |
 
-**Note sur les logs** : `correct_end_lines`/`correct_extra_separator` appellent encore `self.log.add("detail"/"synth", f"...")` (ancienne interface, chaînes construites à la main) — pas encore basculées vers `log.add_detail(LogEntry(...))`/`log.add_synth(...)` malgré `log_output.py` qui expose désormais cette nouvelle interface. Tâche ouverte.
+**Note sur les logs** : toutes les méthodes de `Process` journalisent désormais via la même interface (`log.add_synth(text)`/`log.add_detail(LogEntry(...))`), tout comme `FileService.open()`/`write()`. L'ancienne interface (`self.log.add("synth"/"detail", f"...")`, chaînes `#`-jointes à la main) a été entièrement retirée de `dcleaner/core/` — incohérence résorbée.
+
+**Testé manuellement** :
+- `correct_special_characters` : substitution des guillemets/tirets/espace insécable/BOM/caractères de contrôle, garde-fou vérifié en passant un séparateur qui correspond à une clé de la table (reste intact), compteur et `LogEntry` corrects.
+- `correct_eof_character` : `\x1A`/`\x04` retirés en milieu de fichier, marqueur légitime conservé en toute fin (avec et sans `\n` final), cas limite d'un marqueur légitime en fin de fichier cumulé à un marqueur parasite plus tôt sur la même dernière ligne, fichier sans aucun caractère EOF (aucune correction, aucune entrée de log).
+- Bascule de l'interface de log : pipeline complet (`detect_separator` → `file_service.open` → `correct_end_lines` → `correct_extra_separator` → `file_service.write`) exécuté avec un faux `log` n'exposant **que** `add_synth`/`add_detail` (pas de `.add()`), pour prouver qu'aucun appel à l'ancienne interface ne subsiste.
 
 ---
 
@@ -146,6 +153,24 @@ Ce `super().__init__(...)` est l'appel clé : c'est lui qui fait que **toute la 
 | `close` | — | Ferme les 2 fichiers. | `LogOutput.py:55-57` (inchangé) |
 
 **Testé manuellement** : ouverture/écriture synth+detail, échappement CSV d'un champ contenant `#`, relecture round-trip via `csv.reader`, déclenchement du callback — tout fonctionne.
+
+---
+
+### `dcleaner/core/decorator.py` — fait
+
+**Remplace** : `decorator.py` (racine) — même mesure de temps par `print()`, inchangée ; `file_service.py`/`process.py` importent désormais cette version plutôt que celle de la racine, ce qui ferme la dernière dépendance de `dcleaner/core/` vers un fichier racine.
+
+**Rôle** : décorateur `@timer(nom_etape)` appliqué à chaque méthode principale de `FileService`/`Process`, qui mesure et affiche son temps d'exécution, et notifie en plus un callback optionnel de progression pour la future GUI.
+
+| Fonction | Paramètres | Rôle technique | Remplace / origine |
+|---|---|---|---|
+| `timer` | `nom_etape` | Décorateur factory : affiche `print()` du temps d'exécution (inchangé). Appelle en plus `on_progress(nom_etape, execution_time)` s'il existe sur l'instance décorée (`getattr(args[0], "on_progress", None)`, résolu à l'appel car `@timer` s'applique à la définition de la classe, sans instance disponible) — une première fois avant l'étape (`execution_time=None`), une seconde après (durée renseignée). | `decorator.py` (racine), inchangé pour la mesure de temps ; le callback `on_progress` est nouveau |
+
+**`FileService`/`Process`** : gagnent chacun un paramètre optionnel `on_progress=None` au constructeur, stocké tel quel sur l'instance (`self.on_progress`) — `None` par défaut préserve le comportement actuel (seul le `print()` a lieu).
+
+**Répartition avec la Phase 2** : `decorator.py` ne connaît pas le nombre total d'étapes du traitement (variable selon les cases cochées côté GUI) et ne calcule aucun pourcentage — c'est au futur `workers.py` de compter ses étapes et de convertir chaque événement reçu en avancement de sa barre de progression. Voir `PLAN_MIGRATION_GUI.md` § "Callback de progression — `core/decorator.py`".
+
+**Testé manuellement** : callback déclenché exactement deux fois par étape décorée (`execution_time=None` puis la durée réelle), sur un pipeline complet (`detect_separator` → `file_service.open` → `correct_end_lines`) ; comportement inchangé (aucune erreur) quand `on_progress` n'est pas fourni.
 
 ---
 

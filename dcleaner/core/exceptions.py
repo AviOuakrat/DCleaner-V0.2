@@ -4,6 +4,10 @@ Exceptions métier de DCleaner.
 
 Remplace les `exit()`/`print()` de l'ancien code console (`input.py`,`process.py` à la racine) : chaque cas d'erreur devient une exception dédiée,
 avec un message et une suggestion de correction en langage clair, que la GUI peut afficher sans jamais montrer de trace Python brute à l'utilisateur.
+
+Position dans le projet : module transversal et indépendant (aucune dépendance vers les autres fichiers de `core/`) importé par `file_service.py`,
+`process.py` et `log_output.py` — c'est ce qui permet à la GUI de n'écrire qu'un seul `except DCleanerError` autour de tout l'enchaînement
+`FileService` → `Process` → `LogOutput`, plutôt qu'un bloc par module.
 """
 
 

@@ -1,15 +1,15 @@
 """----------------- JOURNALISATION (SYNTHESE + DETAIL) -----------------
 
-Écriture des deux fichiers de log livrés à l'analyste à côté du fichier
-source : une synthèse lisible (texte libre) et un détail structuré (une
+Écriture des deux fichiers de log livrés à l'analyste à côté du fichier source : une synthèse lisible (texte libre) et un détail structuré (une
 ligne par anomalie/référence rencontrée pendant le traitement).
 
-Adapté de `LogOutput.py` (racine) : mêmes deux fichiers et même cycle de vie
-(`open()`/`close()`), mais le détail est désormais écrit via `LogEntry` +
-`csv.writer` (échappement automatique) au lieu de chaînes `#`-jointes à la
-main, et une erreur d'ouverture devient `FilePermissionError` plutôt qu'un
-`exit()`. Un callback optionnel permet à la GUI d'afficher chaque entrée en
-direct pendant le traitement.
+Adapté de `LogOutput.py` (racine) : mêmes deux fichiers et même cycle de vie (`open()`/`close()`), mais le détail est désormais écrit via `LogEntry` +
+`csv.writer` (échappement automatique) au lieu de chaînes `#`-jointes à la main, et une erreur d'ouverture devient `FilePermissionError` plutôt qu'un
+`exit()`. Un callback optionnel permet à la GUI d'afficher chaque entrée en direct pendant le traitement.
+
+Position dans le projet : instancié en parallèle de `FileService`/`Process` par la GUI — `open()` est appelé avant tout traitement, `add_synth()`/
+`add_detail()` reçoivent les entrées produites au fil de l'eau par `FileService` et `Process` (via `self.log`), et `close()` est appelé en tout
+dernier, une fois le fichier corrigé écrit par `FileService.write()`.
 """
 
 import csv

@@ -1,9 +1,11 @@
 """---------------------- DETECTION D'ENCODAGE ----------------------
 
-Détection automatique d'encodage via chardet, partagée entre `file_service.py`
-(lecture complète du fichier) et `process.py` (lecture partielle pour la
-détection du séparateur et l'aperçu) — pour que les deux lisent toujours un
-même fichier avec le même encodage, plutôt que de dupliquer cette logique
+Position dans le projet : `encoding.py` est une fonction indépendante (`detect_encoding_candidates`) qui sert à détecter l'encodage des fichiers
+input fournis par l'utilisateur dans la GUI, avant leur lecture. Elle ne dépend d'aucun autre module de `core/` et ne connaît ni `FileService` ni
+`Process` — ce sont eux qui l'appellent, pas l'inverse.
+
+Détection automatique d'encodage via chardet, partagée entre `file_service.py` (lecture complète du fichier) et `process.py` (lecture partielle pour la
+détection du séparateur et l'aperçu) — pour que les deux lisent toujours un même fichier avec le même encodage, plutôt que de dupliquer cette logique
 à deux endroits et risquer qu'ils divergent.
 """
 

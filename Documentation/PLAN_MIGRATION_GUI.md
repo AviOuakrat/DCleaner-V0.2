@@ -22,8 +22,8 @@ dcleaner/
     decorator.py          # timer actuel, callback optionnel pour UI
   gui/
     app.py                 # point d'entrée QApplication
-    main_window.py          # QMainWindow, orchestration des écrans
-    workers.py               # QThread pour exécuter le pipeline sans bloquer l'UI
+    main_window.py          # QMainWindow, page unique (sections + Lancer/Arrêt), pas un wizard multi-écrans
+    workers.py               # QThread pour exécuter le pipeline sans bloquer l'UI, annulable (Arrêt)
     widgets/
       file_picker.py          # QFileDialog + drag&drop
       preview_table.py         # QTableView pour aperçu des 1res lignes
@@ -63,7 +63,18 @@ tests/
   - `correct_special_characters(file_list) -> list[str]` (nouveau, voir "Nouvelle correction — Caractères spéciaux" ci-dessous) : troisième correction, sur le même modèle que `correct_end_lines`/`correct_extra_separator`.
   - `correct_eof_character(file_list) -> list[str]` (nouveau, voir "Nouvelle correction — Caractère de fin de fichier" ci-dessous) : quatrième correction, indépendante de la précédente.
 - **`core/log_output.py`** (adapté de `LogOutput.py`, voir "Structuration du log détail" ci-dessous) : garde l'écriture des deux fichiers (`_Log_Synthèse.txt`, `_Log_Detail.csv`) et leur cycle de vie (`open()`/`close()`), mais remplace la construction de chaînes `#`-jointes à la main par des entrées structurées (`LogEntry`) écrites via `csv.writer` ; ajoute un callback optionnel `on_message(fichier_log, payload)` déclenché à chaque écriture pour que la GUI puisse afficher le log en direct dans `LogPanel` pendant le traitement.
-- **`core/decorator.py`** : garder `timer` tel quel (`decorator.py`), il fonctionne déjà indépendamment de la console (juste un `print`) ; le passer aussi via callback optionnel pour alimenter la barre de progression GUI.
+- **`core/decorator.py`** : garder `timer` tel quel (`decorator.py`), il fonctionne déjà indépendamment de la console (juste un `print`) ; le passer aussi via callback optionnel pour alimenter la barre de progression GUI — voir "Callback de progression" ci-dessous.
+
+### Callback de progression — `core/decorator.py`
+
+**Implémenté.** `timer` garde son comportement actuel (`print()` du temps d'exécution, inchangé) et notifie en plus un callback optionnel `on_progress(nom_etape, execution_time)` porté par l'instance décorée (`self.on_progress`, même pattern que `LogOutput.on_message` ci-dessous) :
+
+- Appelé une première fois **avant** l'exécution de l'étape, avec `execution_time=None` — c'est ce qui permet à la GUI d'afficher en direct le libellé de l'étape en cours (ex. "Correction des sauts de ligne...").
+- Appelé une seconde fois **après**, avec `execution_time` renseigné (le même float que celui déjà affiché par le `print()`).
+- `@timer(...)` s'applique à la définition de la classe (pas d'instance disponible à ce moment-là) : le callback est donc résolu à l'appel, via `getattr(args[0], "on_progress", None)` (`args[0]` = `self` pour toute méthode décorée de `FileService`/`Process`).
+- `FileService.__init__`/`Process.__init__` gagnent un paramètre optionnel `on_progress=None`, stocké tel quel sur l'instance ; `None` par défaut préserve le comportement actuel (seul le `print()` a lieu).
+
+**Répartition des responsabilités avec la Phase 2 (barre de progression GUI)** : `core/decorator.py` reste volontairement agnostique du nombre total d'étapes du traitement en cours (2 à 4 corrections selon les cases cochées, plus `open`/`write`) et ne calcule aucun pourcentage — il se contente d'émettre "étape X démarrée"/"étape X terminée". C'est au futur `workers.py` (Phase 2, `QThread`/`QRunnable`) de compter les étapes qu'il enchaîne lui-même et de convertir chaque événement `on_progress` reçu en avancement de sa `QProgressBar` (ex. `étape_courante / total_étapes`). Ce découpage évite à `core/` de connaître quoi que ce soit de la GUI, cohérent avec le reste de l'architecture.
 
 ### Structuration du log détail
 
@@ -73,6 +84,7 @@ Le fichier `_Log_Detail.csv` est aujourd'hui alimenté par des chaînes construi
   - `LogOutput.add_synth(text: str)` : inchangé dans l'esprit (texte libre, lisible), remplace l'usage actuel de `log.add("synth", ...)`.
   - `LogOutput.add_detail(entry: LogEntry)` : sérialise l'entrée via `csv.writer` (délimiteur `#`, comme aujourd'hui, mais avec échappement automatique si `#` apparaît dans une donnée — impossible à la main avec le join actuel) au lieu de recevoir une chaîne déjà formatée.
   - Callback optionnel `on_message(fichier_log, payload)` déclenché par les deux méthodes ci-dessus (`payload` = `str` pour "synth", `LogEntry` pour "detail") — c'est le point d'entrée pour `LogPanel` côté GUI.
+  - **Décision actée (Phase 2)** : `LogOutput.__init__` gagne un paramètre optionnel `destination_folder=None`. S'il est fourni (cas GUI, cf. Phase 2 § "Options de correction"), les 2 fichiers de log sont calculés en `destination_folder / "LOG" / self.file_synth_log_name` (et `..._detail_log_name`) au lieu de `file_path.parent / ...` — un sous-dossier `LOG/` unique à la racine du dossier de destination choisi par l'analyste, partagé par tous les fichiers/groupes traités dans le run (chaque fichier y garde ses 2 logs distingués par le préfixe `<stem>_`). `None` par défaut préserve le comportement actuel (logs à côté du fichier source), ex. pour un futur usage hors GUI.
 - **`core/process.py`** : `correct_end_lines()` et `correct_extra_separator()` construisent un `LogEntry` (au lieu d'une f-string) et appellent `self.log.add_detail(entry)`. Les futures `correct_special_characters()`/`correct_eof_character()` (ci-dessous) suivent le même modèle dès leur écriture.
 - **`core/file_service.py`** : la ligne d'entête journalisée dans `open()` (`log.add("detail", f"0##Entête du fichier#{file_list[0]}")`) devient `log.add_detail(LogEntry(line_no=0, error_type="", description="Entête du fichier", original_line=file_list[0]))`.
 - **Ne remplace pas** `DCleanerError`/le résumé par lot (`GroupResult`/`FileResult`, cf. "Gestion des erreurs par lot") : `LogEntry` documente une anomalie *au sein* d'un fichier traité avec succès (une ligne corrigée), alors que `DCleanerError` documente l'échec complet du traitement d'un fichier/groupe — deux niveaux différents, pas à fusionner.
@@ -103,24 +115,42 @@ Troisième option de correction, en plus des sauts de ligne et des séparateurs 
 
 Quatrième option de correction, **distincte** de "Corriger caractères spéciaux" (correction demandée séparément, pour que l'analyste puisse l'activer/désactiver indépendamment des autres) : retirer un caractère de fin de fichier (EOF) trouvé en milieu de fichier.
 
-- **`core/process.py`** : `correct_eof_character(file_list: list[str]) -> list[str]`.
-  - Caractère visé : `\x1A` (`Ctrl+Z` / `SUB`), le marqueur de fin de fichier historique DOS/Windows — hypothèse à confirmer si un autre caractère est visé (ex. `\x04` EOT).
-  - Règle : si `\x1A` apparaît **avant** la toute dernière position du fichier (i.e. n'est pas le tout dernier caractère de la toute dernière ligne), il est supprimé et journalisé (`log.add_detail(LogEntry(...))`, type d'erreur "caractère de fin de fichier en milieu de fichier", avec le numéro de ligne concerné) — car laissé en place, il ferait croire à tort à certains lecteurs de texte que le fichier s'arrête là, tronquant les données qui suivent.
-  - S'il apparaît en toute dernière position du fichier (fin légitime), il est laissé tel quel, sans correction ni entrée de log.
+- **`core/process.py`** : `correct_eof_character(file_list: list[str]) -> list[str]`. **Implémenté.**
+  - Caractères visés (`Process.EOF_CHARACTERS`) : `\x1A` (`Ctrl+Z` / `SUB`, marqueur de fin de fichier historique DOS/Windows) **et** `\x04` (`EOT`) — décision actée pour couvrir aussi des exports issus d'autres systèmes que Windows/SAP, tranchant l'hypothèse initialement laissée ouverte ici.
+  - Règle : si l'un de ces caractères apparaît **avant** la toute dernière position du fichier (i.e. n'est pas le tout dernier caractère de la toute dernière ligne, en ignorant un éventuel `\n` final), il est supprimé et journalisé (`log.add_detail(LogEntry(...))`, type d'erreur "caractère de fin de fichier en milieu de fichier", avec le numéro de ligne concerné) — car laissé en place, il ferait croire à tort à certains lecteurs de texte que le fichier s'arrête là, tronquant les données qui suivent.
+  - S'il apparaît en toute dernière position du fichier (fin légitime), il est laissé tel quel, sans correction ni entrée de log — y compris si un autre caractère EOF apparaît par ailleurs plus tôt sur cette même dernière ligne (ce second cas est alors supprimé et journalisé normalement).
   - Implémentation nécessairement dédiée (pas une entrée de `SPECIAL_CHARACTERS_MAP`, qui s'applique ligne par ligne sans notion de position globale) : `correct_eof_character()` a besoin de connaître l'index de la dernière ligne/dernier caractère du `file_list`.
-  - Met à jour `self.is_modified` et le compteur `log.add_synth(...)` si au moins une occurrence a été retirée, sur le même modèle que les trois autres corrections.
+  - Met à jour `self.is_modified` et le compteur `log.add_synth(...)` si au moins une occurrence a été retirée, sur le même modèle que les trois autres corrections ; journalise via la nouvelle interface (`add_detail`/`add_synth`), comme `correct_special_characters()`.
 - **GUI (`widgets/options_panel.py`)** : 4ᵉ `QCheckBox` "Retirer le caractère de fin de fichier en milieu de fichier", indépendante des trois autres.
 - **Ordre dans le pipeline :** peut s'exécuter à tout moment indépendamment des trois autres corrections (n'interagit ni avec le séparateur ni avec le comptage de colonnes) — par simplicité, en dernier, juste avant `file_service.write()`.
 
 ### Phase 2 — Application GUI (PySide6)
 
-Nouveau, écrans dans `main_window.py` orchestrant les widgets :
+**Décision actée : une seule page, pas un enchaînement d'écrans/wizard.** `main_window.py` affiche toutes les sections de paramètres ensemble ; un bouton **"Lancer"** déclenche le traitement, verrouille ces sections (lecture seule tant que ça tourne), et fait apparaître en dessous une zone de progression/résultats avec un bouton **"Arrêt"**. Mockup visuel (état initial + état verrouillé pendant le traitement) : `Documentation/DCleaner_GUI_Mockup.pptx`.
+
+**Sections de paramètres** (visibles et éditables ensemble, avant de cliquer sur "Lancer") :
 
 1. **Sélection de fichier** (`widgets/file_picker.py`) : bouton "Parcourir" (`QFileDialog.getOpenFileName`) + glisser-déposer, affiche taille/nom, valide l'existence (réutilise `file_service`).
 2. **Détection & aperçu séparateur** (`widgets/preview_table.py`) : appelle `core.process.detect_separator`, affiche le séparateur détecté dans un `QComboBox` éditable (séparateurs courants + saisie libre), aperçu des 5 premières lignes dans un `QTableView` (réutilise `show_first_line` adapté).
-3. **Options de correction** (`widgets/options_panel.py`) : quatre `QCheckBox` ("Corriger sauts de ligne", "Corriger séparateurs en trop", "Corriger caractères spéciaux", "Retirer le caractère de fin de fichier en milieu de fichier"), la 2e active un `QComboBox` peuplé depuis les colonnes du header détecté (remplace `user_answer_extra_separator` interactif de `input.py:63-118`).
-4. **Exécution en arrière-plan** (`workers.py`) : `QThread`/`QRunnable` qui exécute `file_service.open()` → `process.correct_end_lines()`/`correct_special_characters()`/`correct_extra_separator()`/`correct_eof_character()` → `file_service.write()`, émet des signaux `progress`, `log_message`, `finished(result)`, `error(exception)`. Essentiel car le fichier est chargé entièrement en mémoire (limite déjà documentée dans `README.md:70-71`) — sans thread dédié, l'UI freeze sur les gros fichiers.
-5. **Résultats** (`widgets/log_panel.py`) : zone de log alimentée en direct via le callback de `LogOutput`, résumé final (lignes/colonnes avant/après, nb corrections), boutons pour ouvrir le fichier corrigé et les 2 logs. En cas de `DCleanerError` reçue via le signal `error(exception)` de `workers.py` : `QMessageBox.critical` avec un titre neutre ("Le traitement n'a pas pu aboutir"), le `message` de l'exception dans le corps, et le `suggestion` mis en évidence (ex. en gras ou dans un encadré "Comment corriger") — remplace les `input("Appuyer sur une touche...")` + `exit()` bloquants et évite toute trace Python brute affichée à l'utilisateur.
+3. **Options de correction** (`widgets/options_panel.py`) : quatre `QCheckBox` ("Corriger sauts de ligne", "Corriger séparateurs en trop", "Corriger caractères spéciaux", "Retirer le caractère de fin de fichier en milieu de fichier"), la 2e active un `QComboBox` peuplé depuis les colonnes du header détecté (remplace `user_answer_extra_separator` interactif de `input.py:63-118`) ; + **dossier de destination** (`QFileDialog.getExistingDirectory`) — un seul choix pour tout le run, y compris s'il y a plusieurs fichiers/groupes (Phase 2bis). Décision actée : les fichiers corrigés ne sont **plus** écrits à côté du fichier source par défaut, l'analyste choisit toujours explicitement où ; nécessite un petit ajustement de `FileService.path_file_result()` pour accepter ce dossier en paramètre optionnel (au lieu de toujours dériver `self.file_path.parent`).
+   - **Sous-dossier `LOG/`** : à l'intérieur du dossier de destination choisi, le programme crée un sous-dossier `LOG/` qui reçoit `_Log_Synthèse.txt` et `_Log_Detail.csv` de chaque fichier traité — les fichiers corrigés eux-mêmes restent directement à la racine du dossier de destination, pas dans `LOG/`. Un seul `LOG/` partagé pour tout le run (tous les fichiers/groupes y écrivent chacun leurs 2 logs, distingués par le préfixe `<stem>_` déjà en place). Nécessite le même ajustement que `FileService.path_file_result()` sur `LogOutput.__init__()` : accepter un dossier de destination optionnel et calculer `destination / "LOG" / self.file_synth_log_name` (et `..._detail...`) au lieu de toujours dériver `file_path.parent`.
+   - **Tooltip par correction** : chaque `QCheckBox` porte une icône "?" à côté (`QToolButton` plat ou `QLabel` avec `setToolTip()`) expliquant en une phrase ce que fait la correction. Textes actés :
+     - *Corriger les sauts de ligne* : « Recolle les lignes coupées par un saut de ligne intempestif à l'intérieur d'un champ, en comparant le nombre de séparateurs à celui de l'entête. »
+     - *Corriger les séparateurs en trop* : « Recolle, dans la colonne choisie, les séparateurs en trop d'une ligne qui en contient plus que l'entête. »
+     - *Corriger les caractères spéciaux* : « Remplace ou supprime : ‘ ’ “ ” – — … \xA0 \uFEFF \u2028 \u2029 \x00-\x1F (hors \t \n \r \x1A) — jamais le séparateur du fichier. » — liste des caractères eux-mêmes (pas leurs noms), synchronisée avec `Process.SPECIAL_CHARACTERS_MAP` (`core/process.py`) ; si la table change, mettre à jour ce texte en même temps (sinon la GUI mentira sur ce qu'elle corrige).
+ 
+ ) — jamais le séparateur du fichier. » — liste des caractères eux-mêmes (pas leurs noms), synchronisée avec `Process.SPECIAL_CHARACTERS_MAP` (`core/process.py`) ; si la table change, mettre à jour ce texte en même temps (sinon la GUI mentira sur ce qu'elle corrige).
+     - *Retirer le caractère de fin de fichier en milieu de fichier* : « Retire un marqueur de fin de fichier (Ctrl+Z ou EOT) trouvé avant la toute fin réelle du fichier ; celui qui termine légitimement le fichier est conservé. »
+
+**Bouton "Lancer"** : désactive (lecture seule) les 3 sections ci-dessus le temps du traitement, et démarre `workers.py` en arrière-plan.
+
+**Exécution en arrière-plan** (`workers.py`) : `QThread`/`QRunnable` qui exécute `file_service.open()` → `process.correct_end_lines()`/`correct_special_characters()`/`correct_extra_separator()`/`correct_eof_character()` → puis, **seulement si `process.get_modified()` est `True`**, `file_service.write()` vers le dossier de destination choisi. Émet des signaux `progress`, `log_message`, `finished(result)`, `error(exception)`, `cancelled()`. Essentiel car le fichier est chargé entièrement en mémoire (limite déjà documentée dans `README.md:70-71`) — sans thread dédié, l'UI freeze sur les gros fichiers.
+- **Barre de progression** : le worker instancie `FileService`/`Process` avec `on_progress=self._on_progress` (callback déjà supporté côté `core/`, voir Phase 1 § "Callback de progression"). Il connaît le nombre total d'étapes qu'il va enchaîner (fixe + nombre de cases cochées parmi les 4 corrections) ; à chaque `on_progress(nom_etape, execution_time)` reçu, il incrémente son compteur d'étapes et émet le signal Qt `progress(étape_courante, total_étapes, nom_etape)` vers une `QProgressBar` (zone qui apparaît sous les sections de paramètres, une fois "Lancer" cliqué). `execution_time=None` (étape qui démarre) sert à la fois à afficher le libellé de l'étape en cours et de point de contrôle pour l'annulation (voir bouton "Arrêt" ci-dessous).
+- **Écrire seulement si modifié** : `Process.is_modified`/`get_modified()` existe déjà (mis à jour par chaque `correct_*`). Si aucune correction n'a rien changé, `file_service.write()` n'est pas appelé — le fichier de destination n'est tout simplement pas créé pour ce fichier source — et `log.add_synth(...)` note explicitement "Aucune correction nécessaire pour ce fichier" à la place. Distinct d'une erreur : c'est un succès sans modification, pas un échec (voir statut "Non modifié" dans le résumé final, § Phase 2bis ci-dessous).
+
+**Bouton "Arrêt"** (apparaît à côté de la barre de progression pendant l'exécution) : appelle `worker.requestInterruption()` (mécanisme standard `QThread`). Le worker vérifie `isInterruptionRequested()` à chaque `on_progress(nom_etape, execution_time=None)` (donc au tout début de chaque étape/chaque fichier de la boucle multi-fichiers) — **granularité à la prochaine étape**, pas une interruption instantanée au milieu d'une correction en cours. Décision actée sur la portée : l'arrêt annule **tout le traitement restant**, pas seulement le fichier/groupe en cours — pour du multi-fichiers (Phase 2bis), les éléments non encore terminés ne sont pas traités du tout. Aucun rollback des éléments déjà terminés avant le clic (leurs fichiers corrigés/logs restent sur disque tels quels — la nature du pipeline, qui n'écrit qu'à la toute fin de chaque élément, garantit qu'aucun fichier partiel/corrompu n'a pu être produit pour l'élément interrompu). À la confirmation de l'arrêt (signal `cancelled()`) : la page **revient à son état initial** — les 3 sections de paramètres redeviennent éditables (valeurs conservées telles que saisies, pas réinitialisées à vide), la zone de progression/résultats est masquée, le bouton "Lancer" redevient disponible pour un nouveau run.
+
+**Résultats** (même page, zone de progression qui se transforme en résumé une fois le traitement terminé — pas un écran séparé) : résumé final (lignes/colonnes avant/après, nb corrections), boutons pour ouvrir les 2 logs (`_Log_Synthèse.txt` et `_Log_Detail.csv`, situés dans `<destination>/LOG/`) — **pas** de bouton pour ouvrir le fichier corrigé lui-même (décision actée ; l'analyste le retrouve à la racine du dossier de destination, et certains fichiers n'en ont de toute façon pas si aucune correction n'était nécessaire). En cas de `DCleanerError` reçue via le signal `error(exception)` de `workers.py` : `QMessageBox.critical` avec un titre neutre ("Le traitement n'a pas pu aboutir"), le `message` de l'exception dans le corps, et le `suggestion` mis en évidence (ex. en gras ou dans un encadré "Comment corriger") — remplace les `input("Appuyer sur une touche...")` + `exit()` bloquants et évite toute trace Python brute affichée à l'utilisateur. Une fois le résumé affiché (succès, arrêt ou échec), les sections de paramètres redeviennent éditables et "Lancer" redevient disponible, comme pour l'arrêt manuel.
 
 ### Phase 3 — Tests
 
@@ -195,22 +225,25 @@ Le pattern actuel (Phase 2 du plan initial) suppose un seul fichier par exécuti
 
 #### Format du résumé final (résout la question de granularité du log)
 
-Décision actée : **un bloc par groupe** (un fichier resté hors groupe est traité comme un groupe à un seul élément), listant sous forme de tirets chaque fichier **en entrée** de ce groupe avec son nombre de lignes, sa taille, et son statut de validation :
+Décision actée : **un bloc par groupe** (un fichier resté hors groupe est traité comme un groupe à un seul élément), listant sous forme de tirets chaque fichier **en entrée** de ce groupe avec son nombre de lignes, sa taille, et son statut :
 
 ```
 Groupe "BKPF"
-  - BKPF_1.csv — 15 320 lignes, 2 450 KB — Validé
+  - BKPF_1.csv — 15 320 lignes, 2 450 KB — Corrigé
   - BKPF_2.csv — 8 210 lignes, 1 120 KB — Non validé
       Erreur : Le fichier n'a pas pu être lu car son encodage n'est pas reconnu.        [rouge, gras]
       Suggestion : Ouvrez le fichier dans un éditeur de texte (ex. Notepad++)           [jaune, gras]
                    et enregistrez-le en UTF-8, puis relancez le traitement.
 
 Fichier "VENTES_2026.csv" (hors groupe)
-  - VENTES_2026.csv — 42 100 lignes, 6 800 KB — Validé
+  - VENTES_2026.csv — 42 100 lignes, 6 800 KB — Non modifié (aucune correction nécessaire)
 ```
 
 - Nombre de lignes (`len(file_list)`) et taille (`os.path.getsize`) : déjà calculés aujourd'hui dans `file_service.open()` (actuellement écrits en une seule ligne de log par fichier lu) — réutilisés tels quels pour peupler chaque tiret plutôt qu'une ligne de texte brute.
-- **"Validé"** = la lecture de ce fichier a réussi (encodage/permission/vide OK) et, s'il appartient à un groupe, son header est cohérent avec celui du premier fichier du groupe (pas de `HeaderMismatchError` le concernant).
+- **Trois statuts possibles**, dérivés de ce qui existe déjà côté `core/` :
+  - **"Corrigé"** = lecture/validation réussie (encodage/permission/vide/header OK) **et** `process.get_modified()` est `True` — au moins une correction a été appliquée, le fichier de destination a été écrit.
+  - **"Non modifié (aucune correction nécessaire)"** = lecture/validation réussie mais `process.get_modified()` reste `False` — aucun fichier de destination écrit pour cet élément, c'est un succès, pas une erreur.
+  - **"Non validé"** = la lecture a échoué (`DCleanerError` capturée : encodage/permission/vide) ou, s'il appartient à un groupe, son header diverge de celui du premier fichier du groupe (`HeaderMismatchError`).
 - Une erreur qui n'est pas imputable à un fichier source précis (survenant après concaténation, ex. `ColumnNotFoundError` pendant `correct_extra_separator`, `FilePermissionError` à l'écriture du résultat) est affichée au niveau du bloc groupe entier plutôt que sur un tiret de fichier, avec le même style erreur/suggestion.
 - Le message d'erreur (`err.message`) et la suggestion (`err.suggestion`) viennent directement des attributs de `DCleanerError` (`core/exceptions.py`) — aucune reformulation nécessaire, juste un routage vers le bon style.
 - **La couleur/gras ne s'applique qu'aux rendus qui la supportent** — la structure de données du résumé (par groupe → par fichier → lignes/taille/statut/exception) est unique et partagée, seule la présentation diffère :
